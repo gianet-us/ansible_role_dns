@@ -1,0 +1,32 @@
+# {{ ansible_managed }}
+#
+# All zones share one server block and one set of plugin listeners: `health`,
+# `ready` and `prometheus` bind their own global ports, so declaring them more
+# than once (e.g. in a second server block) would collide. CoreDNS also binds
+# the port from a block's header separately per zone, so it is repeated after
+# every zone name below rather than set once.
+
+{% if coredns_zones %}
+{% for zone in coredns_zones %}{{ zone.name }}:{{ coredns_port }} {% endfor %}{
+{% else %}
+.:{{ coredns_port }} {
+{% endif %}
+{% if coredns_errors %}
+    errors
+{% endif %}
+{% if coredns_log %}
+    log
+{% endif %}
+{% if coredns_health %}
+    health {{ coredns_health_address }}
+{% endif %}
+{% if coredns_ready %}
+    ready {{ coredns_ready_address }}
+{% endif %}
+{% if coredns_prometheus %}
+    prometheus {{ coredns_prometheus_address }}
+{% endif %}
+{% for zone in coredns_zones %}
+    file {{ coredns_zones_dir }}/{{ zone.file | default(zone.name ~ '.db') }} {{ zone.name }}
+{% endfor %}
+}

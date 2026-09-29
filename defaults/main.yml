@@ -1,0 +1,40 @@
+#SPDX-License-Identifier: GPL-3.0-only
+---
+
+## Install configuration
+coredns_name: 'coredns'
+coredns_version: '1.14.7'
+coredns_arch: 'amd64'
+coredns_keep_versions: 1
+coredns_opt: '/opt/{{ coredns_name }}'
+coredns_etc: '/etc/{{ coredns_name }}'
+coredns_url: 'https://github.com/coredns/coredns/releases/download/v{{ coredns_version }}/coredns_{{ coredns_version }}_linux_{{ coredns_arch }}.tgz'
+
+## Zones configuration
+# Directory holding the RFC1035 zone files served by the `file` plugin. This
+# role only declares zones and creates this directory — it does not write
+# zone content. The caller templates/copies each zone's file here (or into a
+# subdirectory referenced via `file`) and notifies the `coredns_restart`
+# handler itself, since only the caller knows when zone content changed.
+coredns_zones_dir: '{{ coredns_etc }}/zones'
+
+# Port CoreDNS listens on for every zone below. Left overridable so a caller
+# can stand CoreDNS up on an alternate port alongside an existing DNS server
+# during a cutover, then flip this to 53 once verified.
+coredns_port: 53
+
+# List of zones to declare in the Corefile, e.g.:
+#   coredns_zones:
+#     - name: example.com
+#       file: example.com.db          # defaults to '<name>.db' if omitted
+coredns_zones: []
+
+## Corefile plugin configuration
+coredns_errors: true
+coredns_log: true
+coredns_health: true
+coredns_health_address: ':8080'
+coredns_ready: true
+coredns_ready_address: ':8181'
+coredns_prometheus: true
+coredns_prometheus_address: ':9153'

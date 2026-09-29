@@ -1,0 +1,27 @@
+# {{ ansible_managed }}
+[Unit]
+Description=CoreDNS DNS Server
+Documentation=https://coredns.io
+After=network-online.target
+Wants=network-online.target
+AssertFileIsExecutable={{ coredns_opt }}/{{ coredns_name }}
+AssertPathExists={{ coredns_etc }}/Corefile
+
+[Service]
+Type=simple
+User={{ coredns_name }}
+Group={{ coredns_name }}
+# Bind privileged port 53 as a non-root user.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+LimitNOFILE=1048576
+LimitNPROC=512
+WorkingDirectory={{ coredns_zones_dir }}
+ExecStart={{ coredns_opt }}/{{ coredns_name }} -conf={{ coredns_etc }}/Corefile
+ExecReload=/bin/kill -SIGUSR1 $MAINPID
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

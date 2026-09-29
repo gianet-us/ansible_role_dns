@@ -1,0 +1,109 @@
+#SPDX-License-Identifier: GPL-3.0-only
+---
+- name: Verify
+  hosts: all
+  tasks:
+    - name: Check coredns active-binary symlink
+      ansible.builtin.stat:
+        path: /opt/coredns/coredns
+      register: coredns_symlink
+
+    - name: Assert coredns symlink points at a versioned binary
+      ansible.builtin.assert:
+        that:
+          - coredns_symlink.stat.exists
+          - coredns_symlink.stat.islnk
+          - coredns_symlink.stat.lnk_source is match('/opt/coredns/coredns_.*_linux_.*')
+
+    - name: Check coredns versioned binary
+      ansible.builtin.stat:
+        path: '{{ coredns_symlink.stat.lnk_source }}'
+      register: coredns_binary
+
+    - name: Assert coredns binary is executable
+      ansible.builtin.assert:
+        that:
+          - coredns_binary.stat.exists
+          - coredns_binary.stat.executable
+
+    - name: Check versioned tarball
+      ansible.builtin.find:
+        paths: /opt/coredns
+        patterns: 'coredns_*_linux_*.tgz'
+        file_type: file
+        recurse: false
+      register: coredns_tarballs
+
+    - name: Assert versioned tarball was kept under /opt/coredns
+      ansible.builtin.assert:
+        that:
+          - coredns_tarballs.matched > 0
+
+    - name: Check for leftover downloads in /tmp
+      ansible.builtin.find:
+        paths: /tmp
+        patterns: 'coredns*'
+        recurse: false
+      register: coredns_tmp_leftovers
+
+    - name: Assert nothing was downloaded to /tmp
+      ansible.builtin.assert:
+        that:
+          - coredns_tmp_leftovers.matched == 0
+
+    - name: Check zone file is in place
+      ansible.builtin.stat:
+        path: /etc/coredns/zones/example.test.db
+      register: coredns_zone_file
+
+    - name: Assert zone file exists
+      ansible.builtin.assert:
+        that:
+          - coredns_zone_file.stat.exists
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert coredns service is present and running
+      ansible.builtin.assert:
+        that:
+          - "'coredns.service' in ansible_facts.services"
+          - "ansible_facts.services['coredns.service'].state == 'running'"
+
+    - name: Wait for DNS port to accept connections
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 53
+        timeout: 15
+
+    - name: Query the served zone
+      ansible.builtin.command:
+        argv:
+          - dig
+          - +short
+          - '@127.0.0.1'
+          - example.test
+          - SOA
+      register: coredns_dig_soa
+      changed_when: false
+
+    - name: Assert the SOA record was served
+      ansible.builtin.assert:
+        that:
+          - coredns_dig_soa.stdout | trim | length > 0
+
+    - name: Check the ready endpoint
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8181/ready
+        status_code: 200
+
+    - name: Check the health endpoint
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/health
+        return_content: true
+      register: coredns_health
+
+    - name: Assert the health endpoint reports OK
+      ansible.builtin.assert:
+        that:
+          - coredns_health.content is match('OK')

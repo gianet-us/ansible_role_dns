@@ -1,0 +1,33 @@
+#SPDX-License-Identifier: GPL-3.0-only
+---
+- name: Converge
+  hosts: all
+  vars:
+    # Mirrors defaults/main.yml's coredns_zones_dir (coredns_etc/zones with
+    # coredns_name/coredns_etc left at their defaults) — the role creates
+    # this directory itself, but a zone file has to exist here before the
+    # role's first restart or the `file` plugin fails to load that zone.
+    test_zone_dir: /etc/coredns/zones
+  pre_tasks:
+    - name: Create zones directory ahead of the role
+      ansible.builtin.file:
+        path: "{{ test_zone_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Drop a test zone file for the file plugin to serve
+      ansible.builtin.copy:
+        dest: "{{ test_zone_dir }}/example.test.db"
+        mode: '0644'
+        content: |
+          $TTL 1h
+          $ORIGIN example.test.
+          @   IN  SOA ns1.example.test. dns.example.test. ( 2026092901 3600 600 86400 600 )
+          @   1w  IN  NS  ns1.example.test.
+          @   IN  A   192.0.2.1
+          ns1 IN  A   192.0.2.1
+  roles:
+    - role: ansible_role_dns
+      vars:
+        coredns_zones:
+          - name: example.test

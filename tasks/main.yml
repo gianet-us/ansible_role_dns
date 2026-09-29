@@ -1,0 +1,145 @@
+#SPDX-License-Identifier: GPL-3.0-only
+---
+- name: "Create CoreDNS System Group"
+  ansible.builtin.group:
+    name: '{{ coredns_name }}'
+    system: true
+
+- name: "Create CoreDNS System User"
+  ansible.builtin.user:
+    name: '{{ coredns_name }}'
+    system: true
+    shell: '/bin/false'
+    group: '{{ coredns_name }}'
+    create_home: false
+
+- name: "Create Bin Folder"
+  ansible.builtin.file:
+    path: "{{ coredns_opt }}"
+    state: directory
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+
+- name: "Download Version"
+  register: download_version
+  ansible.builtin.get_url:
+    url: "{{ coredns_url }}"
+    dest: "{{ _coredns_tarball }}"
+    checksum: "sha256:{{ coredns_url }}.sha256"
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+    mode: '0644'
+
+- name: "Create Version Folder"
+  ansible.builtin.file:
+    path: "{{ _coredns_version_dir }}"
+    state: directory
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+
+- name: "Expand Version"
+  # Only when check mode itself prevented the download (fresh host + --check):
+  # nothing to unarchive yet, and unarchive can't no-op past a missing src the
+  # way get_url does. On a real run, `creates` alone drives idempotency, so a
+  # manually removed binary still gets repaired even if the tarball didn't change.
+  when: not (ansible_check_mode and download_version is changed)
+  register: expand_version
+  ansible.builtin.unarchive:
+    src: "{{ _coredns_tarball }}"
+    dest: "{{ _coredns_version_dir }}"
+    remote_src: true
+    creates: "{{ _coredns_version_dir }}/{{ coredns_name }}"
+
+- name: "Change Folder Permissions"
+  when: expand_version is changed
+  ansible.builtin.file:
+    path: "{{ _coredns_version_dir }}"
+    state: directory
+    recurse: yes
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+
+- name: "Symlink Active Binary"
+  notify: coredns_restart
+  ansible.builtin.file:
+    src: "{{ _coredns_version_dir }}/{{ coredns_name }}"
+    dest: "{{ coredns_opt }}/{{ coredns_name }}"
+    state: link
+    force: true
+    follow: false
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+
+- name: "List Installed Versions"
+  ansible.builtin.find:
+    paths: "{{ coredns_opt }}"
+    patterns: '{{ coredns_name }}_*_linux_{{ coredns_arch }}'
+    file_type: directory
+    recurse: false
+  register: coredns_installed_versions
+
+- name: "Compute Versions To Prune"
+  ansible.builtin.set_fact:
+    coredns_versions_to_prune: >-
+      {{
+        (
+          coredns_installed_versions.files
+          | sort(attribute='mtime', reverse=true)
+          | rejectattr('path', 'equalto', _coredns_version_dir)
+          | list
+        )[coredns_keep_versions:]
+      }}
+
+- name: "Prune Old Versions"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ coredns_versions_to_prune | map(attribute='path') | product(['', '.tgz']) | map('join') | list }}"
+  loop_control:
+    label: '{{ item }}'
+
+- name: "Create Config Folder"
+  ansible.builtin.file:
+    path: '{{ coredns_etc }}'
+    state: directory
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+
+- name: "Create Zones Folder"
+  ansible.builtin.file:
+    path: '{{ coredns_zones_dir }}'
+    state: directory
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+
+- name: "Template CoreDNS Service"
+  register: template_coredns_service
+  ansible.builtin.template:
+    src: '../templates/{{ coredns_name }}-service.j2'
+    dest: '{{ systemd_conf }}/{{ coredns_name }}.service'
+    owner: root
+    group: root
+    mode: '0644'
+    backup: false
+
+- name: "Enable CoreDNS Service"
+  when: template_coredns_service.changed
+  ansible.builtin.systemd:
+    name: '{{ coredns_name }}.service'
+    daemon_reload: true
+    enabled: true
+
+- name: "Template Corefile"
+  notify: coredns_restart
+  ansible.builtin.template:
+    src: '../templates/Corefile.j2'
+    dest: '{{ coredns_etc }}/Corefile'
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+    mode: "0644"
+    backup: false
+
+- name: "Start CoreDNS Service"
+  ansible.builtin.systemd:
+    name: '{{ coredns_name }}.service'
+    state: started

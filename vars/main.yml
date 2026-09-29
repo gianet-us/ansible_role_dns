@@ -1,0 +1,6 @@
+#SPDX-License-Identifier: GPL-3.0-only
+---
+systemd_conf: '/etc/systemd/system'
+_coredns_release: 'coredns_{{ coredns_version }}_linux_{{ coredns_arch }}'
+_coredns_version_dir: '{{ coredns_opt }}/{{ _coredns_release }}'
+_coredns_tarball: '{{ _coredns_version_dir }}.tgz'
