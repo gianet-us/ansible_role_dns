@@ -28,104 +28,14 @@ jobs:
           path: ansible_role_dns
           fetch-depth: 0
 
-      - name: Sync to branch tip
-        if: github.event_name != 'pull_request'
-        working-directory: ansible_role_dns
-        run: |
-          # Scheduled runs can check out a stale commit: Gitea keeps the sha that
-          # registered the cron and a '[skip ci]' push never refreshes it, which
-          # can leave this checkout behind main. Reset to the real tip so the
-          # version check, Molecule and the push all agree with the branch.
-          git fetch origin "${GITHUB_REF_NAME:-main}"
-          git reset --hard FETCH_HEAD
-
-      - name: Check versions
-        id: check
-        working-directory: ansible_role_dns
-        run: |
-          # CoreDNS release assets and this role's coredns_version both omit
-          # the tag's leading 'v' (unlike traefik_version), so normalize here
-          # the same way ansible_role_scm's gitea_version bumper does.
-          if [ -n "${{ inputs.version }}" ]; then
-            LATEST=$(echo "${{ inputs.version }}" | sed 's/^v//')
-          else
-            LATEST=$(curl -sf https://api.github.com/repos/coredns/coredns/releases/latest | jq -r '.tag_name' | sed 's/^v//')
-          fi
-          if ! [[ "$LATEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Refusing to bump to non-stable version '$LATEST'"
-            exit 1
-          fi
-          CURRENT=$(grep "^coredns_version:" defaults/main.yml | sed "s/coredns_version: '//;s/'//")
-          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
-          if [ "$LATEST" = "$CURRENT" ]; then
-            echo "needs_update=false" >> "$GITHUB_OUTPUT"
-            echo "Already on latest: $CURRENT"
-          else
-            echo "needs_update=true" >> "$GITHUB_OUTPUT"
-            echo "Update available: $CURRENT -> $LATEST"
-          fi
-
-          # PRs test the role itself, so always run Molecule regardless of
-          # whether coredns_version happens to match latest.
-          if [ "${{ github.event_name }}" = "pull_request" ] || [ "$LATEST" != "$CURRENT" ]; then
-            echo "run_tests=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run_tests=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Install Molecule
-        if: steps.check.outputs.run_tests == 'true'
-        # This runner is persistent, so --upgrade is needed or packages from
-        # earlier runs never get replaced.
-        run: pip install --upgrade ansible molecule molecule-plugins[podman]
-
-      - name: Install Ansible collections
-        if: steps.check.outputs.run_tests == 'true'
-        run: ansible-galaxy collection install --upgrade containers.podman
-
-      - name: Update coredns_version
-        if: steps.check.outputs.needs_update == 'true'
-        working-directory: ansible_role_dns
-        run: |
-          sed -i "s/^coredns_version: '.*'$/coredns_version: '${{ steps.check.outputs.latest }}'/" defaults/main.yml
-          UPDATED=$(grep "^coredns_version:" defaults/main.yml | sed "s/coredns_version: '//;s/'//")
-          if [ "$UPDATED" != "${{ steps.check.outputs.latest }}" ]; then
-            echo "::error::Failed to update coredns_version (expected '${{ steps.check.outputs.latest }}', got '$UPDATED')"
-            exit 1
-          fi
-          echo "Verified: coredns_version updated to $UPDATED"
-
-      - name: Run Molecule tests
-        if: steps.check.outputs.run_tests == 'true'
-        working-directory: ansible_role_dns
-        run: molecule test
-
-      - name: Commit and push
-        if: steps.check.outputs.needs_update == 'true' && github.ref == 'refs/heads/main'
-        working-directory: ansible_role_dns
-        env:
-          VERSION: ${{ steps.check.outputs.latest }}
-        run: |
-          set -euo pipefail
-          git config user.name "giabot"
-          git config user.email "bot@mail.gianet.us"
-          git remote set-url origin "https://giabot:${{ secrets.GITEA_TOKEN }}@gianet.us/engineering/ansible_role_dns.git"
-          git add defaults/main.yml
-          git commit -m "patch: update coredns_version to $VERSION"
-
-          # needs_update means main did not carry $VERSION, so a remote tag of
-          # that name can only be debris from a run that died mid-push. Move it
-          # rather than letting the whole step fail.
-          EXISTING=$(git ls-remote --tags origin "refs/tags/$VERSION" | cut -f1)
-          if [ -n "$EXISTING" ]; then
-            echo "::warning::Tag $VERSION already exists at $EXISTING but main did not carry $VERSION; re-pointing it at this commit"
-          fi
-          git tag -f "$VERSION"
-          git tag -f latest
-
-          # --atomic: main, $VERSION and latest land together or not at all,
-          # so a race can never strand a tag on an orphan commit again.
-          git push --atomic origin main "+refs/tags/$VERSION" "+refs/tags/latest"
+      - name: Bump version
+        uses: https://gianet.us/engineering/infra-actions/bump-version@v1
+        with:
+          repo-path: ansible_role_dns
+          var-name: coredns_version
+          upstream-repo: coredns/coredns
+          version: ${{ inputs.version }}
+          token: ${{ secrets.GITEA_TOKEN }}
 
       - name: Notify on failure
         if: failure()
