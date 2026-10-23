@@ -3,7 +3,7 @@
 
 ## Install configuration
 coredns_name: 'coredns'
-coredns_version: '1.14.7'
+coredns_version: '1.15.0'
 coredns_arch: 'amd64'
 coredns_keep_versions: 1
 coredns_opt: '/opt/{{ coredns_name }}'
