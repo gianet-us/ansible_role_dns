@@ -38,3 +38,40 @@ coredns_ready: true
 coredns_ready_address: ':8181'
 coredns_prometheus: true
 coredns_prometheus_address: ':9153'
+
+## Dynamic updates (RFC 2136) — needs CoreDNS >= 1.15.0 (first release with
+## the `dynupdate` plugin). All three lists below are empty by default, which
+## leaves the Corefile exactly as it was.
+
+# Local, writable directory for each dynamic zone's bbolt database. Created
+# only when coredns_dynamic_zones is non-empty.
+coredns_state_dir: '/var/lib/{{ coredns_name }}'
+
+# TSIG keys the `tsig` plugin validates UPDATEs against, as a list of
+#   - name: update-key.example.org.      # FQDN, trailing dot
+#     secret: '<base64>'
+# Written to coredns_tsig_secrets_file (0640, never into the world-readable
+# Corefile) and logged nowhere (no_log). The caller owns the secret.
+coredns_tsig_keys: []
+coredns_tsig_secrets_file: '{{ coredns_etc }}/tsig.keys'
+
+# Writable zones this host is the PRIMARY for. One server block per entry:
+#   - name: acme.example.org
+#     file: acme.example.org.db       # seed zone under coredns_zones_dir;
+#                                     # defaults to '<name>.db'. Must exist
+#                                     # (caller templates it) before startup.
+#     database: /var/lib/coredns/x.db # optional; defaults to
+#                                     # '<coredns_state_dir>/<name>.db'.
+#                                     # Set `persistent: false` to keep the
+#                                     # zone in memory only.
+#     allow:                          # at least one; exact names only
+#       - key: update-key.example.org.
+#         name: slug.acme.example.org.   # exact owner name, '@' or '*'
+#         types: [TXT]
+#     transfer_to: ['192.0.2.2']      # secondaries: AXFR allowed + NOTIFYed
+coredns_dynamic_zones: []
+
+# Zones this host serves as a SECONDARY, AXFR'd from a primary:
+#   - name: acme.example.org
+#     from: ['192.0.2.1']             # addresses, optionally with :port
+coredns_secondary_zones: []

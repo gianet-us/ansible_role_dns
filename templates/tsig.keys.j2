@@ -1,0 +1,7 @@
+{# No comment header: CoreDNS's tsig key-file parser accepts only `key` blocks and rejects any other line (even a comment) with a generic arg-count error. #}
+{% for key in coredns_tsig_keys %}
+key "{{ key.name }}" {
+    algorithm hmac-sha256;
+    secret "{{ key.secret }}";
+};
+{% endfor %}

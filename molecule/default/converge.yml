@@ -26,8 +26,29 @@
           @   1w  IN  NS  ns1.example.test.
           @   IN  A   192.0.2.1
           ns1 IN  A   192.0.2.1
+
+    - name: Drop a seed file for the dynamic zone
+      ansible.builtin.copy:
+        dest: "{{ test_zone_dir }}/dyn.example.test.db"
+        mode: '0644'
+        content: |
+          $TTL 60
+          $ORIGIN dyn.example.test.
+          @   IN  SOA ns1.dyn.example.test. dns.example.test. ( 1 3600 600 86400 60 )
+          @   IN  NS  ns1.dyn.example.test.
+          ns1 IN  A   192.0.2.1
   roles:
     - role: ansible_role_dns
       vars:
         coredns_zones:
           - name: example.test
+        # Throwaway key, only ever used inside the test container.
+        coredns_tsig_keys:
+          - name: update-key.dyn.example.test.
+            secret: 'i9M+00yrECfVZG2qCjr4mPpaGim/Bq+IWMiNrLjUO4Y='
+        coredns_dynamic_zones:
+          - name: dyn.example.test
+            allow:
+              - key: update-key.dyn.example.test.
+                name: slug.dyn.example.test.
+                types: [TXT]

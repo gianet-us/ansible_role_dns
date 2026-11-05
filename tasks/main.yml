@@ -129,6 +129,29 @@
     daemon_reload: true
     enabled: true
 
+- name: "Create State Folder"
+  when: coredns_dynamic_zones | length > 0
+  ansible.builtin.file:
+    path: '{{ coredns_state_dir }}'
+    state: directory
+    owner: '{{ coredns_name }}'
+    group: '{{ coredns_name }}'
+    mode: '0750'
+
+- name: "Template TSIG Secrets"
+  when: coredns_tsig_keys | length > 0
+  notify: coredns_restart
+  # The secrets are the whole point of this file; keep them out of the task
+  # log and out of the world-readable Corefile.
+  no_log: true
+  ansible.builtin.template:
+    src: '../templates/tsig.keys.j2'
+    dest: '{{ coredns_tsig_secrets_file }}'
+    owner: root
+    group: '{{ coredns_name }}'
+    mode: '0640'
+    backup: false
+
 - name: "Template Corefile"
   notify: coredns_restart
   ansible.builtin.template:

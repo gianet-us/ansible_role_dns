@@ -30,3 +30,49 @@
     file {{ coredns_zones_dir }}/{{ zone.file | default(zone.name ~ '.db') }} {{ zone.name }}
 {% endfor %}
 }
+{% for zone in coredns_dynamic_zones %}
+
+# Primary for a writable (RFC 2136) zone. Its own server block because
+# `dynupdate` serves exactly one zone and `tsig` options apply per block.
+{{ zone.name }}:{{ coredns_port }} {
+{% if coredns_errors %}
+    errors
+{% endif %}
+{% if coredns_log %}
+    log
+{% endif %}
+    tsig {
+        secrets {{ coredns_tsig_secrets_file }}
+        require_opcode UPDATE
+    }
+    dynupdate {
+        file {{ coredns_zones_dir }}/{{ zone.file | default(zone.name ~ '.db') }}
+{% if zone.persistent | default(true) %}
+        database {{ zone.database | default(coredns_state_dir ~ '/' ~ zone.name ~ '.db') }}
+{% endif %}
+{% for rule in zone.allow %}
+        allow {{ rule.key }} {{ rule.name }} {{ rule.types | join(' ') }}
+{% endfor %}
+    }
+{% if zone.transfer_to | default([]) %}
+    transfer {
+        to {{ zone.transfer_to | join(' ') }}
+    }
+{% endif %}
+}
+{% endfor %}
+{% for zone in coredns_secondary_zones %}
+
+# Secondary: read-only copy, AXFR'd from the primary (NOTIFY also triggers it).
+{{ zone.name }}:{{ coredns_port }} {
+{% if coredns_errors %}
+    errors
+{% endif %}
+{% if coredns_log %}
+    log
+{% endif %}
+    secondary {
+        transfer from {{ zone.from | join(' ') }}
+    }
+}
+{% endfor %}

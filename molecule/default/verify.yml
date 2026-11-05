@@ -107,3 +107,95 @@
       ansible.builtin.assert:
         that:
           - coredns_health.content is match('OK')
+
+    - name: Check the TSIG secrets file is not world-readable
+      ansible.builtin.stat:
+        path: /etc/coredns/tsig.keys
+      register: coredns_tsig_file
+
+    - name: Assert the TSIG secrets file is 0640 root:coredns
+      ansible.builtin.assert:
+        that:
+          - coredns_tsig_file.stat.mode == '0640'
+          - coredns_tsig_file.stat.pw_name == 'root'
+          - coredns_tsig_file.stat.gr_name == 'coredns'
+
+    - name: Write the nsupdate key file
+      ansible.builtin.copy:
+        dest: /root/update.key
+        mode: '0600'
+        content: |
+          key "update-key.dyn.example.test." {
+              algorithm hmac-sha256;
+              secret "i9M+00yrECfVZG2qCjr4mPpaGim/Bq+IWMiNrLjUO4Y=";
+          };
+
+    - name: Signed UPDATE of the allowed name succeeds
+      ansible.builtin.shell:
+        cmd: |
+          nsupdate -k /root/update.key <<'EOF'
+          server 127.0.0.1 53
+          zone dyn.example.test.
+          update add slug.dyn.example.test. 60 TXT "challenge-1"
+          send
+          EOF
+      changed_when: false
+
+    - name: Query the record the UPDATE added
+      ansible.builtin.command:
+        argv: [dig, +short, '@127.0.0.1', slug.dyn.example.test, TXT]
+      register: coredns_dyn_txt
+      changed_when: false
+
+    - name: Assert the dynamic record is served
+      ansible.builtin.assert:
+        that:
+          - "'challenge-1' in coredns_dyn_txt.stdout"
+
+    - name: Signed UPDATE of a name outside the allow rule is refused
+      ansible.builtin.shell:
+        cmd: |
+          nsupdate -k /root/update.key <<'EOF'
+          server 127.0.0.1 53
+          zone dyn.example.test.
+          update add other.dyn.example.test. 60 TXT "nope"
+          send
+          EOF
+      register: coredns_dyn_denied
+      failed_when: coredns_dyn_denied.rc == 0
+      changed_when: false
+
+    - name: Unsigned UPDATE is refused
+      ansible.builtin.shell:
+        cmd: |
+          nsupdate <<'EOF'
+          server 127.0.0.1 53
+          zone dyn.example.test.
+          update add slug.dyn.example.test. 60 TXT "unsigned"
+          send
+          EOF
+      register: coredns_dyn_unsigned
+      failed_when: coredns_dyn_unsigned.rc == 0
+      changed_when: false
+
+    - name: Restart CoreDNS to prove the database persists
+      ansible.builtin.systemd:
+        name: coredns.service
+        state: restarted
+
+    - name: Wait for DNS port after restart
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 53
+        timeout: 15
+
+    - name: Query the dynamic record again
+      ansible.builtin.command:
+        argv: [dig, +short, '@127.0.0.1', slug.dyn.example.test, TXT]
+      register: coredns_dyn_txt_after
+      changed_when: false
+
+    - name: Assert the record survived the restart
+      ansible.builtin.assert:
+        that:
+          - "'challenge-1' in coredns_dyn_txt_after.stdout"
